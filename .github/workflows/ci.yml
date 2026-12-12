@@ -39,6 +39,9 @@ jobs:
       - name: Build frontend
         run: npm run build
 
+      - name: Build sensor sidecar
+        run: npm run sensor:build
+
       - name: Check Rust formatting
         run: cargo fmt --manifest-path src-tauri/Cargo.toml --check
 

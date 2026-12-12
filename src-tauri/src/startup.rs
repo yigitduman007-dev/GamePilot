@@ -35,7 +35,26 @@ fn startup_command() -> Result<String, String> {
 }
 
 fn is_owned_command(value: &str, expected: &str) -> bool {
-    value.trim().eq_ignore_ascii_case(expected.trim())
+    let value = value.trim();
+    if value.eq_ignore_ascii_case(expected.trim()) {
+        return true;
+    }
+
+    // An older GamePilot installation may have left this entry pointing to a
+    // different build path. Only migrate the exact quoted executable/argument
+    // shape owned by this app; never replace a foreign startup command.
+    let Some(command) = value.strip_prefix('"') else {
+        return false;
+    };
+    let Some(path_end) = command.find('"') else {
+        return false;
+    };
+    let executable = &command[..path_end];
+    let arguments = command[path_end + 1..].trim();
+    arguments == BACKGROUND_ARGUMENT
+        && std::path::Path::new(executable)
+            .file_name()
+            .is_some_and(|name| name.eq_ignore_ascii_case("gamepilot.exe"))
 }
 
 fn desired_run_value(
@@ -168,16 +187,38 @@ mod tests {
     }
 
     #[test]
-    fn registry_value_must_match_exact_owned_command() {
+    fn registry_value_must_match_owned_gamepilot_command_shape() {
         let command = r#""C:\Program Files\GamePilot\gamepilot.exe" --background"#;
         assert!(is_owned_command(command, command));
+        assert!(is_owned_command(
+            r#""D:\Old Build\gamepilot.exe" --background"#,
+            command
+        ));
         assert!(!is_owned_command(
-            r#""C:\Other\gamepilot.exe" --background"#,
+            r#""C:\Other\optimizer.exe" --background"#,
             command
         ));
         assert!(!is_owned_command(
             r#""C:\Program Files\GamePilot\gamepilot.exe" --background --run-malicious"#,
             command
         ));
+        assert!(!is_owned_command(
+            r#"C:\Program Files\GamePilot\gamepilot.exe --background"#,
+            command
+        ));
+    }
+
+    #[test]
+    fn stale_gamepilot_startup_path_is_migrated_or_removed() {
+        let stale = r#""D:\Old Build\gamepilot.exe" --background"#;
+        let current = r#""D:\New Build\gamepilot.exe" --background"#;
+        assert_eq!(
+            desired_run_value(Some(stale), true, current).unwrap(),
+            Some(current.to_string())
+        );
+        assert_eq!(
+            desired_run_value(Some(stale), false, current).unwrap(),
+            None
+        );
     }
 }
